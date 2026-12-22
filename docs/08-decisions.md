@@ -32,8 +32,8 @@ Wheels, arms and hinged parts in official models aren't upright on the grid. The
 ### Ghost magnet + guide line
 Pieces snapped fine within 2 cm, but players couldn't find the spot or match angles. A 6 cm pull that also sets the angle, plus a yellow line to the target, fixed the "can't place minifig / window / robot parts" reports. Kit ghosts always accept their piece, because bounding boxes of special parts overlap on the grid.
 
-### Removed depth occlusion
-It cost GPU time on every pixel and the player didn't want it. Performance for 120 Hz mattered more.
+### Optional depth in passthrough
+The earlier build removed depth to prioritize 120 Hz. The room-aware build instead requests 90/72 Hz and uses one depth-only pass when the browser supplies a depth texture. A small distance bias protects bricks on the tabletop. Virtual backdrops skip the pass.
 
 ### Library and settings as separate panels
 Building tools and look/render tuning serve different moments. The library is resizable, so a bigger grid can replace paging.

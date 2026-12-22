@@ -8,6 +8,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  MeshPhysicalMaterial,
   PlaneGeometry,
   Scene,
   SphereGeometry,
@@ -56,7 +57,7 @@ export function makeFinish(finish: Finish, color: Color | null): Material {
       break;
     default:
       // ABS: dielectric (F0 ≈ 0.045, three's default 0.04), glossy but not mirror-like.
-      m = new MeshStandardMaterial({ color: c, roughness: 0.25 });
+      m = new MeshPhysicalMaterial({ color: c, roughness: 0.30, ior: 1.53, clearcoat: 0.12, clearcoatRoughness: 0.2 });
   }
   // Uncolored materials are the instanced batches of placed blocks: they also get contact occlusion.
   return patchBlockShader(m, finish.id, color === null);
@@ -280,14 +281,14 @@ float microFade = clamp(1.5 - length(fwidth(microP)) * 1.5, 0.0, 1.0);`,
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-roughnessFactor = clamp(roughnessFactor + (fract(vSeed * 3.71) - 0.5) * 0.06 + (micro - 0.5) * 0.06 * microFade, 0.05, 1.0);`,
+roughnessFactor = clamp(roughnessFactor + (fract(vSeed * 3.71) - 0.5) * 0.06 + (micro - 0.5) * 0.025 * microFade, 0.05, 1.0);`,
         )
         .replace(
           '#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
 {
   // Screen-space bump from the noise (as three's bump map does), ~10 µm tall.
-  vec2 dh = vec2(dFdx(micro), dFdy(micro)) * 1.1e-5 * microFade;
+  vec2 dh = vec2(dFdx(micro), dFdy(micro)) * 3.5e-6 * microFade;
   vec3 sx = dFdx(-vViewPosition);
   vec3 sy = dFdy(-vViewPosition);
   vec3 r1 = cross(sy, normal);

@@ -1,6 +1,6 @@
 # 06 · Rendering & performance
 
-Target: **120 Hz on Quest 3** where possible (72/90 fallback), with builds of 1,000+ pieces.
+Target: **90 Hz on Quest 3** where supported (72 fallback; not yet measured on hardware), with builds of 1,000+ pieces.
 
 ## What makes it fast
 
@@ -14,10 +14,10 @@ Target: **120 Hz on Quest 3** where possible (72/90 fallback), with builds of 1,
 | **Trimmed geometry** — underside tubes removed at conversion | `build-parts.mjs` |
 | **Plate studs** are one `InstancedMesh` (up to 64 × 64) | `updatePlate` |
 | **Foveated rendering** on session start (slider, default 1 = max) | `onSessionStart`, `applyVisuals` |
-| **Render resolution** 1.3× by default, set before each session (Resolution slider) — the main sharpness lever; trade it against fps on the headset | `init`, `applyVisuals` |
+| **Render resolution** 1× by default (existing saved preferences are preserved), set before each session (Resolution slider) — the main sharpness lever; trade it against fps on the headset | `init`, `applyVisuals` |
 | **Static shadows** — the shadow map redraws only on change | `update`, `fitShadow` |
-| **120 Hz requested** when supported; the Hz button cycles rates | `onSessionStart` |
-| Unused IWSDK features off: physics, grabbing, scene understanding, spatial UI, depth sensing, plane/mesh detection, anchors | `iwsdk.config.json` |
+| **90 Hz requested** when supported; the Hz button cycles rates | `onSessionStart` |
+| Unused IWSDK features off: physics, grabbing, SDK scene understanding, spatial UI, mesh detection, anchors. Plane detection and GPU depth are requested as optional session features | `iwsdk.config.json` |
 | No per-frame allocation in hot paths (shared temp vectors) | throughout |
 | Stats strip: fps (green at ≥ 95% of target), worst frame, draw calls, triangles, piece count | settings panel |
 | **UI**: a panel item's canvas is redrawn and re-uploaded only when what it shows changes (`sig`); the 32 color swatches are two instanced meshes; layout rebuilds dispose what they made (`Panel.owned`) — `entity.destroy()` alone leaks GPU buffers | `drawUi`, `layoutLibrary`, `clearPanel` |
@@ -26,15 +26,15 @@ Target: **120 Hz on Quest 3** where possible (72/90 fallback), with builds of 1,
 
 **Stress** (settings → Advanced) tiles the plate with 2×2 bricks six layers deep as a repeatable perf test.
 
-Depth occlusion (real hands hiding virtual blocks) was removed — it cost GPU time on every fragment and wasn't wanted.
+In passthrough the renderer uses one stereo depth pass, when available, with a 12 mm bias to reduce table flicker. Horizontal room polygons receive shadows; releasing a level plate within 3 cm of a surface docks it. The key and reflections use a browser light estimate and cube map when supplied; otherwise they keep the selected preset. The stats strip distinguishes the fallback from measured light.
 
 ## Materials
 
-Three finishes (`FINISHES` in `look.ts`), each one material per palette color for loose/held/catalog blocks, and one white material per finish shared by all instanced batches (tinted by instance color). All are `MeshStandardMaterial`, patched in `patchBlockShader`:
+Three finishes (`FINISHES` in `look.ts`), each one material per palette color for loose/held/catalog blocks, and one white material per finish shared by all instanced batches (tinted by instance color). Plastic uses `MeshPhysicalMaterial`; wood and clear use `MeshStandardMaterial`. All are patched in `patchBlockShader`:
 
 | Finish | Setup | Shader patch |
 |---|---|---|
-| **Plastic** | roughness 0.25, F0 0.04 (ABS is a single dielectric layer — no clearcoat) | Micro-surface: value noise in the part's own mm (≈1.4 mm features, offset per instance) varies roughness ±0.03 and bumps the normal ~10 µm (screen-space, like three's bump map), fading out below pixel size so studs don't shimmer. Per instance (`gl_InstanceID` hash): ±1.5% value, a touch of hue, ±0.03 roughness — identical bricks aren't clones. A faint self-colored glow (color² × 0.035, less where occluded) for light through ABS |
+| **Plastic** | roughness 0.30, IOR 1.53, weak clearcoat (0.12) | Micro-surface: value noise in the part's own mm (≈1.4 mm features, offset per instance) varies roughness ±0.03 and bumps the normal ~3.5 µm (screen-space, like three's bump map), fading out below pixel size so studs don't shimmer. Per instance (`gl_InstanceID` hash): ±1.5% value, a touch of hue, ±0.03 roughness — identical bricks aren't clones. A faint self-colored glow (color² × 0.035, less where occluded) for light through ABS |
 | **Wood** | roughness 0.62 | Procedural grain in the part's own space (mm): rings around an off-block trunk along X, warped by value noise, plus faint fibres. Palette color stains it (55%). Placed blocks get their own grain from their platform position |
 | **Clear** | roughness 0.04, opacity 0.45, no depth write, no shadows | Premultiplied alpha so reflections stay at full strength while the body fades; edges turn more opaque at grazing angles (Fresnel) |
 
@@ -83,7 +83,7 @@ Six presets (`STYLES` in `look.ts`) set environment, backdrop, lights, shadows, 
 | Shadow softness | 0–6 | Penumbra width (≈1.2 mm per step) |
 | Plate brightness | 0.2–1.6 | Baseplate color multiplier |
 | Foveation | 0–1 | `renderer.xr.setFoveation` |
-| Resolution | 0.8–1.6× (default 1.3) | `renderer.xr.setFramebufferScaleFactor` — applies on the next XR entry (WebXR only reads it when a session starts). IWSDK never sets it, so without this Quest Browser renders below the panel's native 2064×2208 per eye. The session start logs the native factor |
+| Resolution | 0.8–1.6× (default 1.0) | `renderer.xr.setFramebufferScaleFactor` — applies on the next XR entry (WebXR only reads it when a session starts). IWSDK never sets it, so without this Quest Browser renders below the panel's native 2064×2208 per eye. The session start logs the native factor |
 
 ## Perf budget notes
 

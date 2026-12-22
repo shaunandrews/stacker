@@ -61,6 +61,8 @@ import { SnapCamera, VIEW_FOV } from './snap-camera.js';
 import { CUBBY_H, CUBBY_W, FACE_STEP, FACES, JAR_H, JAR_R, PartDrum, PER_FACE, PREVIEW_FIT as CUBBY_FIT, cubbyCenter } from './shelf.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { CONTACT, envId, ENVS, finishIndex, FINISHES, makeBackdrop, makeEnvScene, makeFinish, OCCLUSION, paintBackdrop, patchBlockShader, STYLES } from './look.js';
+import { RoomLight } from './room-light.js';
+import { RoomSurfaces } from './room-surfaces.js';
 import { progress } from './splash.js';
 import { Avatars } from './net/avatars.js';
 import { hash32 } from './net/pose.js';
@@ -216,7 +218,7 @@ function styleValues(k: number): Record<string, number> {
     plate: 1,
     occlusion: 1,
     foveation: 1,
-    resolution: 1.3,
+    resolution: 1.0,
   };
 }
 const LOOK_VERSION = 2; // bump when stored look settings stop meaning the same thing
@@ -504,6 +506,8 @@ export class StackerSystem extends createSystem({}) {
   private tone = 0;
   private instructions: Instructions = 'ghosts';
   private hemi!: HemisphereLight;
+  private roomLight = new RoomLight();
+  private surfaces = new RoomSurfaces();
   private keyLight!: DirectionalLight;
 
   // Platform
@@ -691,20 +695,58 @@ export class StackerSystem extends createSystem({}) {
     const look = this.readStore('stacker.look') as { visual?: Record<string, number> } | null;
     this.renderer.xr.setFramebufferScaleFactor(look?.visual?.resolution ?? styleValues(0).resolution);
 
+    this.world.createTransformEntity(this.surfaces, { persistent: true });
+    // IWSDK disables Three's depth prepass in favour of its per-material patches.
+    // Restore the renderer's stereo pass; it also covers instanced bricks and held pieces.
+    const nativeDepthMesh = this.renderer.xr.getDepthSensingMesh.bind(this.renderer.xr);
     const onSessionStart = () => {
+      this.renderer.xr.getDepthSensingMesh = () => {
+        if (this.backdrop?.visible) return null;
+        const mesh = nativeDepthMesh();
+        if (mesh && !mesh.userData.roomDepth) {
+          // Three's stock shader selects the eye by horizontal viewport offset.
+          // Quest multiview instead renders both eyes into the same viewport.
+          const mat = mesh.material as import('three').ShaderMaterial;
+          mat.uniforms.zNear = {value: 0.01}; mat.uniforms.zFar = {value: 100};
+          mat.fragmentShader = `uniform sampler2DArray depthColor;
+            uniform float depthWidth, depthHeight, zNear, zFar;
+            void main() {
+              vec2 uv = gl_FragCoord.xy / vec2(depthWidth, depthHeight);
+              #ifdef VIEW_ID
+                float eye = float(VIEW_ID);
+              #else
+                float eye = step(1.0, uv.x); uv.x -= eye;
+              #endif
+              float d = texture(depthColor, vec3(uv, eye)).r;
+              if (d <= 0.0 || d >= 1.0) discard;
+              float meters = zNear*zFar/(zFar-d*(zFar-zNear));
+              gl_FragDepth = zFar*(1.0-zNear/(meters+0.012))/(zFar-zNear);
+            }`;
+          mat.colorWrite = false; mesh.frustumCulled = false;
+          mesh.userData.roomDepth = true;
+        }
+        if (mesh) {
+          const camera = this.renderer.xr.getCamera().cameras[0];
+          const u = (mesh.material as import('three').ShaderMaterial).uniforms;
+          u.zNear.value = camera.near; u.zFar.value = camera.far;
+        }
+        return mesh;
+      };
       this.renderer.xr.setFoveation(this.visual.foveation);
       const session = this.renderer.xr.getSession();
       if (session && typeof XRWebGLLayer !== 'undefined') {
         console.info(`[stacker] framebuffer scale ${this.visual.resolution} (native ${XRWebGLLayer.getNativeFramebufferScaleFactor(session)})`);
       }
+      if (session) void this.roomLight.start(session, this.renderer);
       const rates = session?.supportedFrameRates;
-      if (session && rates && Array.from(rates).includes(120)) {
-        void session.updateTargetFrameRate(120).then(() => this.redrawUi());
+      const target = [90, 72].find(hz => rates && Array.from(rates).includes(hz));
+      if (session && target) {
+        void session.updateTargetFrameRate(target).then(() => this.redrawUi()).catch(() => {});
       }
     };
     this.renderer.xr.addEventListener('sessionstart', onSessionStart);
     // The next session picks up a resolution changed while this one ran.
-    const onSessionEnd = () => this.renderer.xr.setFramebufferScaleFactor(this.visual.resolution);
+    const onSessionEnd = () => { this.roomLight.stop(); this.surfaces.sync(null, null); if (this.ready) this.applyVisuals(); this.renderer.xr.setFramebufferScaleFactor(this.visual.resolution); };
     this.renderer.xr.addEventListener('sessionend', onSessionEnd);
     this.cleanupFuncs.push(() => this.renderer.xr.removeEventListener('sessionend', onSessionEnd));
 
@@ -812,9 +854,20 @@ export class StackerSystem extends createSystem({}) {
     if (!this.ready) return;
     this.time += delta;
     this.frameDelta = delta;
+    const hadSurfaces = this.surfaces.children.length > 0;
+    this.surfaces.sync(this.renderer.xr.getFrame(), this.renderer.xr.getReferenceSpace());
+    if (hadSurfaces !== (this.surfaces.children.length > 0)) this.fitShadow(1.4);
     this.updateDesktop();
     // Keep our reflection environment in place (IWSDK's own IBL may reassert itself).
-    if (this.envTex && this.scene.environment !== this.envTex) this.scene.environment = this.envTex;
+    const env = this.roomLight.env ?? this.envTex;
+    if (env && this.scene.environment !== env) this.scene.environment = env;
+    if (this.roomLight.env) this.scene.environmentRotation.set(0, 0, 0);
+    if (this.roomLight.sample(this.renderer.xr.getFrame(), this.time)) {
+      this.keyLight.position.copy(this.roomLight.direction).multiplyScalar(1.4).add(this.keyLight.target.position);
+      this.keyLight.color.copy(this.roomLight.color);
+      this.keyLight.intensity = Math.min(8, this.roomLight.intensity) * this.dimNow;
+      this.fitShadow(1.4);
+    }
     if (this.scene.environmentIntensity !== this.visual.envStrength * this.dimNow) this.scene.environmentIntensity = this.visual.envStrength * this.dimNow;
     this.ghostLineMat.opacity = 0.55 + 0.4 * Math.sin(this.time * 5);
     this.tickStats(delta);
@@ -921,6 +974,7 @@ export class StackerSystem extends createSystem({}) {
       .set(Math.sin(az) * Math.cos(el) * dist, Math.sin(el) * dist, Math.cos(az) * Math.cos(el) * dist)
       .applyQuaternion(r.quaternion)
       .add(center);
+    if (this.roomLight.intensity > 0) this.keyLight.position.copy(this.roomLight.direction).multiplyScalar(dist).add(center);
     this.keyLight.target.position.copy(center);
     this.platformGen++;
     this.fitShadow(dist);
@@ -936,7 +990,8 @@ export class StackerSystem extends createSystem({}) {
     const { x0, x1, z0, z1 } = this.bounds;
     // A sphere around the plate center holding the plate and everything built on it.
     const height = this.buildBox() ? Math.max(0, this.buildMax.y) * this.scale : 0;
-    const r = Math.hypot(0.5 * Math.hypot((x1 - x0) * P, (z1 - z0) * P), height) + 0.02 * this.scale;
+    const tableMargin = this.surfaces.children.length ? Math.min(0.45, 0.10 + height / Math.max(0.22, this.roomLight.direction.y || 0.7)) : 0;
+    const r = tableMargin + Math.hypot(0.5 * Math.hypot((x1 - x0) * P, (z1 - z0) * P), height) + 0.02 * this.scale;
     const blur = Math.max(0.3, this.visual.shadowSoft) * 0.0012 * this.scale; // meters of penumbra
     const size = Math.min(2048, Math.max(512, 2 ** Math.round(Math.log2((2 * r * 3) / blur))));
     const shadow = this.keyLight.shadow;
@@ -1041,6 +1096,7 @@ export class StackerSystem extends createSystem({}) {
     this.renderer.toneMappingExposure = v.exposure;
     this.keyLight.intensity = v.key * this.dimNow;
     this.keyLight.color.set(st.key.color).lerp(new Color(v.warmth >= 0 ? 0xffc88a : 0xbcd4ff), Math.abs(v.warmth));
+    if (this.roomLight.intensity) { this.keyLight.color.copy(this.roomLight.color); this.keyLight.intensity = Math.min(8, this.roomLight.intensity) * this.dimNow; }
     this.hemi.color.set(st.fill.sky);
     this.hemi.groundColor.set(st.fill.ground);
     this.hemi.intensity = v.fill * this.dimNow;
@@ -4373,7 +4429,8 @@ export class StackerSystem extends createSystem({}) {
         this.snaps.push({ block: pieces[k].block, rec, fromPos: m.position.clone(), fromQuat: m.quaternion.clone(), t: 0 });
         if (h.fromSelection) this.selection.add(rec);
       });
-      this.click();
+      // A click is felt in the hand that seated the brick, never the idle hand.
+      this.click(h.hand);
     }
     this.redrawUi((u) => u.id === 'deselect');
   }
@@ -4444,6 +4501,8 @@ export class StackerSystem extends createSystem({}) {
       const q = this.root.object3D!.quaternion;
       const up = this.v1.set(0, 1, 0).applyQuaternion(q);
       if (up.angleTo(this.up) < LEVEL_SNAP) {
+        const dy = this.surfaces.landing(this.plateCenter(this.v2), PLATE_T);
+        if (dy !== undefined) { this.root.object3D!.position.y += dy; this.pulse(h.hand, 0.25, 15); }
         this.levelAnim = { from: q.clone(), to: new Quaternion().setFromAxisAngle(this.up, this.yawOf(q)), t: 0 };
       }
     }
@@ -4472,7 +4531,7 @@ export class StackerSystem extends createSystem({}) {
     const target = DIM_LEVELS[this.dimLevel];
     if (this.dimNow === target) return;
     this.dimNow = Math.abs(target - this.dimNow) < 0.005 ? target : this.dimNow + (target - this.dimNow) * (1 - Math.exp(-delta * 8));
-    this.keyLight.intensity = this.visual.key * this.dimNow;
+    this.keyLight.intensity = (Math.min(8, this.roomLight.intensity) || this.visual.key) * this.dimNow;
     this.hemi.intensity = this.visual.fill * this.dimNow;
     this.scene.environmentIntensity = this.visual.envStrength * this.dimNow;
     this.lamp.setGlow(this.dimNow);
@@ -6116,13 +6175,14 @@ export class StackerSystem extends createSystem({}) {
     }
   }
 
-  private click(): void {
+  private click(source?: Hand): void {
     try {
       this.beep(1600, 0, 0.045, 'square', 0.08);
     } catch {
       // audio is best-effort
     }
-    for (const hand of HANDS) this.pulse(hand, 0.6, 25);
+    if (source) this.pulse(source, 0.5, 16);
+    else for (const hand of HANDS) this.pulse(hand, 0.6, 25);
   }
 
   private chime(): void {
@@ -6183,8 +6243,9 @@ export class StackerSystem extends createSystem({}) {
     ctx.font = `${Math.round(height * 0.32)}px system-ui, sans-serif`;
     const info = this.renderer.info.render;
     const kit = this.kit ? `${this.kit.title} ${this.kit.step + 1}/${this.kit.steps.length} · ` : '';
+    const room = this.renderer.xr.isPresenting ? ` · ${this.surfaces.children.length} planes · ${this.roomLight.intensity ? 'room light' : 'preset light'} · depth ${this.renderer.xr.hasDepthSensing() && !this.backdrop.visible ? 'on' : 'off'}` : '';
     ctx.fillText(
-      `${kit}${this.placedRecs.length} pcs · ${info.calls} draws · ${(info.triangles / 1000).toFixed(0)}k tris · ${this.stats.worstMs.toFixed(0)} ms worst`,
+      `${kit}${this.placedRecs.length} pcs · ${info.calls} draws · ${(info.triangles / 1000).toFixed(0)}k tris · ${this.stats.worstMs.toFixed(0)} ms worst${room}`,
       width * 0.22,
       height / 2,
       width * 0.76,

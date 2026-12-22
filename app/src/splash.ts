@@ -1,4 +1,6 @@
-import type { World } from '@iwsdk/core';
+import { buildSessionInit, type World } from '@iwsdk/core';
+// The pinned SDK doesn't yet expose lighting estimation in its feature flags.
+import { adoptXRSession } from '../node_modules/@iwsdk/core/dist/init/xr.js';
 
 // The splash screen (markup and styles in index.html): loading progress, then a
 // choice between mixed reality and the mouse-and-keyboard desktop view. It comes
@@ -25,7 +27,19 @@ export function initSplash(world: World): void {
   };
   const show = (on: boolean) => splash.classList.toggle('hidden', !on);
   // Desktop mode switches off in sessionstart, so a failed request leaves it usable.
-  const enterXR = () => world.launchXR();
+  const enterXR = async () => {
+    if (!navigator.xr || world.sessionRequestPending || world.session) return;
+    world.sessionRequestPending = true;
+    try {
+      const opts = world.xrDefaults ?? {};
+      const init = buildSessionInit(opts);
+      init.optionalFeatures = [...(init.optionalFeatures ?? []), 'light-estimation'];
+      world.renderer.xr.enabled = true;
+      const session = await navigator.xr.requestSession('immersive-ar', init);
+      await adoptXRSession(world, session, opts);
+    } catch (err) { console.warn('Could not enter mixed reality', err); }
+    finally { world.sessionRequestPending = false; }
+  };
 
   window.addEventListener('stacker:progress', (e) => {
     const { fraction, label } = (e as CustomEvent<{ fraction: number; label?: string }>).detail;
