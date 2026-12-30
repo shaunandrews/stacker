@@ -63,6 +63,7 @@ import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { CONTACT, envId, ENVS, finishIndex, FINISHES, makeBackdrop, makeEnvScene, makeFinish, OCCLUSION, paintBackdrop, patchBlockShader, STYLES } from './look.js';
 import { RoomLight } from './room-light.js';
 import { RoomSurfaces } from './room-surfaces.js';
+import { diag } from './diag.js';
 import { progress } from './splash.js';
 import { Avatars } from './net/avatars.js';
 import { hash32 } from './net/pose.js';
@@ -738,6 +739,8 @@ export class StackerSystem extends createSystem({}) {
         console.info(`[stacker] framebuffer scale ${this.visual.resolution} (native ${XRWebGLLayer.getNativeFramebufferScaleFactor(session)})`);
       }
       if (session) void this.roomLight.start(session, this.renderer);
+      this.diagUntil = this.time + 40; this.diagNext = this.time + 1;
+      diag('xr-start', { blend: session?.environmentBlendMode, feats: [...(session?.enabledFeatures ?? [])], layers: !!session?.renderState?.layers?.length, base: !!session?.renderState?.baseLayer });
       const rates = session?.supportedFrameRates;
       const target = [90, 72].find(hz => rates && Array.from(rates).includes(hz));
       if (session && target) {
@@ -850,6 +853,28 @@ export class StackerSystem extends createSystem({}) {
     });
   }
 
+  private diagUntil = 0;
+  private diagNext = 0;
+  /** A few numbers a second into a session and every 5 s for 40 s: is anything being drawn, and where. */
+  private diagFrame() {
+    if (!this.renderer.xr.isPresenting || this.time > this.diagUntil || this.time < this.diagNext) return;
+    this.diagNext = this.time + 5;
+    const r = this.renderer, cam = r.xr.getCamera(), info = r.info.render;
+    const rootObj = (this.root as unknown as { object3D?: import('three').Object3D })?.object3D;
+    let meshes = 0, shown = 0;
+    this.scene.traverse((o) => { if ((o as import('three').Mesh).isMesh) { meshes++; let v = true; for (let p: import('three').Object3D | null = o; p; p = p.parent) if (!p.visible) { v = false; break; } if (v) shown++; } });
+    const gl = r.getContext();
+    diag('frame', {
+      calls: info.calls, tris: info.triangles, meshes, shown,
+      cam: cam.position.toArray().map((n) => +n.toFixed(2)),
+      root: rootObj ? rootObj.getWorldPosition(new Vector3()).toArray().map((n) => +n.toFixed(2)) : null,
+      rootVis: rootObj?.visible, scale: rootObj?.scale.x,
+      clearA: r.getClearAlpha(), bg: !!this.scene.background, back: this.backdrop?.visible, backOp: (this.backdrop?.material as MeshBasicMaterial | undefined)?.opacity,
+      key: +this.keyLight.intensity.toFixed(2), exp: r.toneMappingExposure, planes: this.surfaces.children.length,
+      glErr: gl.getError(), lost: gl.isContextLost(), fb: this.visual.resolution,
+    });
+  }
+
   private roomErrorShown = false;
   private roomError(e: unknown) {
     if (this.roomErrorShown) return;
@@ -861,6 +886,7 @@ export class StackerSystem extends createSystem({}) {
     if (!this.ready) return;
     this.time += delta;
     this.frameDelta = delta;
+    try { this.diagFrame(); } catch (e) { diag('diag-failed', { m: String(e) }); }
     // Room features are best effort: a headset that answers oddly must never stop the frame.
     const hadSurfaces = this.surfaces.children.length > 0;
     try { this.surfaces.sync(this.renderer.xr.getFrame(), this.renderer.xr.getReferenceSpace()); } catch (e) { this.roomError(e); }
