@@ -850,19 +850,29 @@ export class StackerSystem extends createSystem({}) {
     });
   }
 
+  private roomErrorShown = false;
+  private roomError(e: unknown) {
+    if (this.roomErrorShown) return;
+    this.roomErrorShown = true;
+    console.warn('[stacker] room feature failed', e);
+  }
+
   update(delta: number): void {
     if (!this.ready) return;
     this.time += delta;
     this.frameDelta = delta;
+    // Room features are best effort: a headset that answers oddly must never stop the frame.
     const hadSurfaces = this.surfaces.children.length > 0;
-    this.surfaces.sync(this.renderer.xr.getFrame(), this.renderer.xr.getReferenceSpace());
+    try { this.surfaces.sync(this.renderer.xr.getFrame(), this.renderer.xr.getReferenceSpace()); } catch (e) { this.roomError(e); }
     if (hadSurfaces !== (this.surfaces.children.length > 0)) this.fitShadow(1.4);
     this.updateDesktop();
     // Keep our reflection environment in place (IWSDK's own IBL may reassert itself).
     const env = this.roomLight.env ?? this.envTex;
     if (env && this.scene.environment !== env) this.scene.environment = env;
     if (this.roomLight.env) this.scene.environmentRotation.set(0, 0, 0);
-    if (this.roomLight.sample(this.renderer.xr.getFrame(), this.time)) {
+    let lit = false;
+    try { lit = this.roomLight.sample(this.renderer.xr.getFrame(), this.time); } catch (e) { this.roomError(e); }
+    if (lit) {
       this.keyLight.position.copy(this.roomLight.direction).multiplyScalar(1.4).add(this.keyLight.target.position);
       this.keyLight.color.copy(this.roomLight.color);
       this.keyLight.intensity = Math.min(8, this.roomLight.intensity) * this.dimNow;

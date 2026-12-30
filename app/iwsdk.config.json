@@ -14,8 +14,7 @@
       "offer": "none",
       "features": {
         "handTracking": true,
-        "planeDetection": true,
-        "depthSensing": { "usage": "gpu-optimized", "format": "float32" }
+        "planeDetection": true
       }
     },
     "input": {

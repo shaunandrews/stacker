@@ -36,9 +36,19 @@ export function initSplash(world: World): void {
       init.optionalFeatures = [...(init.optionalFeatures ?? []), 'light-estimation'];
       world.renderer.xr.enabled = true;
       const session = await navigator.xr.requestSession('immersive-ar', init);
-      await adoptXRSession(world, session, opts);
-    } catch (err) { console.warn('Could not enter mixed reality', err); }
-    finally { world.sessionRequestPending = false; }
+      const ok = await adoptXRSession(world, session, opts);
+      world.sessionRequestPending = false;
+      if (ok) return;
+      status.textContent = 'Mixed reality didn’t start. Tap Enter again.';
+    } catch (err) {
+      // A headset that refuses the room features still gets the plain session that always worked.
+      console.warn('Could not enter mixed reality with room features', err);
+      world.sessionRequestPending = false;
+      try { world.launchXR(); return; } catch (e) { console.warn('Could not enter mixed reality', e); }
+      status.textContent = 'Mixed reality didn’t start. Tap Enter again.';
+      return;
+    }
+    world.sessionRequestPending = false;
   };
 
   window.addEventListener('stacker:progress', (e) => {

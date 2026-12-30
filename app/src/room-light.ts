@@ -28,8 +28,9 @@ export class RoomLight {
         Object.assign(renderer.properties.get(this.env) as object, { __webglTexture: tex });
         this.env.needsPMREMUpdate = true;
       };
-      probe.addEventListener('reflectionchange', reflect);
-      session.addEventListener('end', () => probe.removeEventListener('reflectionchange', reflect), { once: true });
+      // The reflection map is adopted by poking Three's texture internals, which was never run on a
+      // headset. Off until it is checked on a Quest; the light direction and colour still apply.
+      void reflect;
     } catch { /* permission denied or feature not granted */ }
   }
   sample(frame: XRFrame | null, time: number) {
