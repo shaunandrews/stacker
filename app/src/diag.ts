@@ -1,14 +1,17 @@
 // Remote eyes: on the Quest nobody sees the console, so errors and a few numbers about what is
 // being drawn go to the Space as plain GET requests to /__diag. They 404, and that's fine: the
 // Space's request log keeps the full address, which Bond reads with `sf logs edge`.
-// Only this app's own state is sent: no camera images, no room data beyond counts.
+// Only this app's own state is sent: no camera images, no room data beyond counts. The one
+// picture is of the app's own drawn layer (diag-pic.ts), never the passthrough camera.
+// Read them back with `node dev/diag-read.mjs`.
 
-const BUILD = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BUILD ?? 'dev';
+export const BUILD = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_BUILD ?? 'dev';
 const id = Math.random().toString(36).slice(2, 8);
 let sent = 0;
 
 export function diag(kind: string, data: Record<string, unknown> = {}): void {
-  if (sent > 80) return;
+  if (sent > 80 && kind !== 'pic' && kind !== 'pic-info') return;
+  if (sent > 140) return;
   sent++;
   let body = '';
   try { body = JSON.stringify({ b: BUILD, s: id, t: Math.round(performance.now()), ...data }); } catch { body = '{}'; }
@@ -17,6 +20,17 @@ export function diag(kind: string, data: Record<string, unknown> = {}): void {
   if (location.hostname === 'localhost') return;
   const url = `/__diag?k=${encodeURIComponent(kind)}&d=${encodeURIComponent(body.slice(0, 1800))}`;
   try { void fetch(url, { cache: 'no-store', keepalive: true }).catch(() => {}); } catch { /* offline */ }
+}
+
+let pics = 0;
+/** Sends a small JPEG in pieces short enough for a request address: `pic` lines with p (picture), i of n, and c (the piece). */
+export function diagPic(jpeg: string, info: Record<string, unknown>): void {
+  if (pics >= 4) return;
+  const p = ++pics, size = 1400, n = Math.ceil(jpeg.length / size);
+  if (n > 8) { diag('pic-too-big', { len: jpeg.length }); return; }
+  diag('pic-info', { p, n, ...info });
+  // Spaced out: the host answers bursts with 429s.
+  for (let i = 0; i < n; i++) setTimeout(() => diag('pic', { p, i, n, c: jpeg.slice(i * size, (i + 1) * size) }), 400 * (i + 1));
 }
 
 const text = (v: unknown) => (v instanceof Error ? `${v.name}: ${v.message} @ ${(v.stack ?? '').split('\n').slice(0, 3).join(' | ')}` : String(v)).slice(0, 600);

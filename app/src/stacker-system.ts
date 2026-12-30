@@ -63,7 +63,8 @@ import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { CONTACT, envId, ENVS, finishIndex, FINISHES, makeBackdrop, makeEnvScene, makeFinish, OCCLUSION, paintBackdrop, patchBlockShader, STYLES } from './look.js';
 import { RoomLight } from './room-light.js';
 import { RoomSurfaces } from './room-surfaces.js';
-import { diag } from './diag.js';
+import { diag, diagPic } from './diag.js';
+import { snapApp, snapEye } from './diag-pic.js';
 import { progress } from './splash.js';
 import { Avatars } from './net/avatars.js';
 import { hash32 } from './net/pose.js';
@@ -739,7 +740,7 @@ export class StackerSystem extends createSystem({}) {
         console.info(`[stacker] framebuffer scale ${this.visual.resolution} (native ${XRWebGLLayer.getNativeFramebufferScaleFactor(session)})`);
       }
       if (session) void this.roomLight.start(session, this.renderer);
-      this.diagUntil = this.time + 40; this.diagNext = this.time + 1;
+      this.diagUntil = this.time + 40; this.diagNext = this.time + 1; this.diagTick = 0;
       diag('xr-start', { blend: session?.environmentBlendMode, feats: [...(session?.enabledFeatures ?? [])], layers: !!session?.renderState?.layers?.length, base: !!session?.renderState?.baseLayer });
       const rates = session?.supportedFrameRates;
       const target = [90, 72].find(hz => rates && Array.from(rates).includes(hz));
@@ -855,10 +856,36 @@ export class StackerSystem extends createSystem({}) {
 
   private diagUntil = 0;
   private diagNext = 0;
+  private diagTick = 0;
+  private picWanted = false;
+  private picHooked = false;
+  /**
+   * A small picture of the app's own layer (never the camera) at 1 s, 11 s and 31 s into a
+   * session. Taken right after the frame is drawn, from the real left eye when the browser
+   * allows reading it, else re-rendered offscreen. Also kept in window.__diag for the emulator.
+   */
+  private hookPic() {
+    if (this.picHooked) return;
+    this.picHooked = true;
+    const prev = this.scene.onAfterRender;
+    this.scene.onAfterRender = (...args) => {
+      prev.apply(this.scene, args);
+      if (!this.picWanted || !this.renderer.xr.isPresenting) return;
+      this.picWanted = false;
+      try {
+        const eyeCam = this.renderer.xr.getCamera().cameras[0];
+        const pic = snapEye(this.renderer) ?? (eyeCam ? snapApp(this.renderer, this.scene, eyeCam) : null);
+        if (pic) diagPic(pic.jpeg, { cov: pic.cov, src: pic.src, w: pic.w, h: pic.h, at: +this.time.toFixed(1) });
+        else diag('pic-failed', {});
+      } catch (e) { diag('pic-failed', { m: String(e) }); }
+    };
+  }
   /** A few numbers a second into a session and every 5 s for 40 s: is anything being drawn, and where. */
   private diagFrame() {
     if (!this.renderer.xr.isPresenting || this.time > this.diagUntil || this.time < this.diagNext) return;
     this.diagNext = this.time + 5;
+    if (this.diagTick === 0 || this.diagTick === 2 || this.diagTick === 6) { this.hookPic(); this.picWanted = true; }
+    this.diagTick++;
     const r = this.renderer, cam = r.xr.getCamera(), info = r.info.render;
     const rootObj = (this.root as unknown as { object3D?: import('three').Object3D })?.object3D;
     let meshes = 0, shown = 0;

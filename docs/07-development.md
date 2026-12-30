@@ -93,6 +93,20 @@ The `sf` CLI (`npm install -g spacefast`) keeps its login in the macOS Keychain 
 
 Notes: unclaimed spaces don't serve `.wasm`/binary files; the claimed space serves `parts.bin` fine.
 
+### Always the newest version
+
+The host lets browsers reuse `index.html` for an hour while they check (`stale-while-revalidate=3600`), so the Quest can open an old copy (it ran v37 after v39 went live). Every production build now gets an id (commit, `+` if the tree was dirty, UTC build time), baked into the page (`<meta name="stacker-build">`), the code (`import.meta.env.VITE_BUILD`) and `version.json`. A small script at the top of `index.html` fetches `version.json` past every cache and, when the live build differs, reloads once onto `?v=<build>`. It never loops (one reload per build per tab) and does nothing in dev. Copies published before this change don't have the script: open them once with `?v=<anything new>`.
+
+## Remote eyes (`/__diag`)
+
+On the headset nobody sees the console, so the app sends plain GET requests to `/__diag?k=<kind>&d=<json>` (`src/diag.ts`). They 404, and the Space's access log keeps the full address. Kinds: `load` (build, user agent), `error`/`warn`/`reject`, `xr-start` (blend mode, granted features), `frame` (draws, meshes, camera, platform position, every 5 s for 40 s), and a small picture of the app's own layer at 1 s, 11 s and 31 s into a session (`pic-info` plus `pic` pieces, `src/diag-pic.ts`). The picture is copied from the real left eye just after it's drawn (`src: eye`), or re-rendered offscreen if the browser won't allow that (`src: scene`, no depth occlusion). It never contains the camera: passthrough is added by the headset after the app draws. Black is where the room shows through; `cov` is how much of it the app drew.
+
+```bash
+cd app && node dev/diag-read.mjs --since 30m      # prints the reports, writes pictures to artifacts/diag/
+```
+
+On localhost nothing is sent; the same lines collect in `window.__diag` for emulator checks.
+
 ## Rebuilding the data
 
 Downloads (≈160 MB compressed) go in `data-src/` (git-ignored):

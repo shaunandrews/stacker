@@ -6,6 +6,29 @@
     <meta name="theme-color" content="#0e1016" />
     <link rel="icon" href="data:," />
     <title>Stacker</title>
+    <meta name="stacker-build" content="__STACKER_BUILD__" />
+    <script>
+      // Always run the newest version. The Quest Browser may hand back a cached copy of this
+      // page (the host lets browsers reuse it for an hour while they check). Ask the server
+      // which build is live, past every cache, and reload onto it when this copy is older.
+      // Runs before the app's module loads; a failed check just carries on with this copy.
+      (function () {
+        var mine = document.querySelector('meta[name=stacker-build]').content;
+        if (mine === 'dev' || mine.indexOf('__') === 0 || !window.fetch) return;
+        fetch('version.json?t=' + Date.now(), { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (v) {
+            if (!v || !v.build || v.build === mine) return;
+            var key = 'stacker.reloadedFor';
+            if (sessionStorage.getItem(key) === v.build) return; // reloaded once already: never loop
+            sessionStorage.setItem(key, v.build);
+            var u = new URL(location.href);
+            u.searchParams.set('v', v.build);
+            location.replace(u.toString());
+          })
+          .catch(function () {});
+      })();
+    </script>
     <style>
       :root {
         --bg: #0e1016;
