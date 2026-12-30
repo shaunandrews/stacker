@@ -36,6 +36,12 @@ for (const r of rows) {
   const q = new URLSearchParams(r.path.slice('/__diag?'.length));
   const kind = q.get('k');
   let d; try { d = JSON.parse(q.get('d') ?? '{}'); } catch { d = { raw: q.get('d') }; }
+  // Anyone can send these requests: accept only what the app itself sends.
+  const okId = typeof d.s === 'string' && /^[a-z0-9]{1,12}$/.test(d.s);
+  const okNum = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
+  if ((kind === 'pic' || kind === 'pic-info') && !(okId && okNum(d.p, 99) && okNum(d.n, 8) && (kind === 'pic-info' || (okNum(d.i, 7) && d.i < d.n && typeof d.c === 'string' && /^[A-Za-z0-9+/=]*$/.test(d.c))))) {
+    console.log(`${r.ts} ignored a malformed ${kind}`); continue;
+  }
   const key = `${d.s}:${d.p}`;
   if (kind === 'pic') { const e = pics.get(key) ?? { parts: [] }; e.parts[d.i] = d.c; e.n = d.n; pics.set(key, e); continue; }
   if (kind === 'pic-info') { const e = pics.get(key) ?? { parts: [] }; e.info = d; e.ts = r.ts; pics.set(key, e); }
@@ -46,7 +52,7 @@ if (pics.size) mkdirSync(out, { recursive: true });
 for (const [key, e] of pics) {
   const have = e.parts.filter(Boolean).length;
   if (!e.n || have < e.n) { console.log(`picture ${key}: ${have}/${e.n ?? '?'} pieces arrived, skipped`); continue; }
-  const file = join(out, `${(e.ts ?? '').replace(/[:.]/g, '-')}-${key.replace(':', '-')}.jpg`);
+  const file = join(out, `${(e.ts ?? '').replace(/[^0-9TZ]/g, '-')}-${key.replace(':', '-')}.jpg`);
   writeFileSync(file, Buffer.from(e.parts.join(''), 'base64'));
   console.log(`picture ${key} (${e.info?.src}, ${Math.round((e.info?.cov ?? 0) * 100)}% drawn) -> ${file}`);
 }

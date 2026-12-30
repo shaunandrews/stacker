@@ -63,7 +63,7 @@ import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { CONTACT, envId, ENVS, finishIndex, FINISHES, makeBackdrop, makeEnvScene, makeFinish, OCCLUSION, paintBackdrop, patchBlockShader, STYLES } from './look.js';
 import { RoomLight } from './room-light.js';
 import { RoomSurfaces } from './room-surfaces.js';
-import { diag, diagPic } from './diag.js';
+import { diag, diagPic, newPicSession } from './diag.js';
 import { snapApp, snapEye } from './diag-pic.js';
 import { progress } from './splash.js';
 import { Avatars } from './net/avatars.js';
@@ -740,7 +740,7 @@ export class StackerSystem extends createSystem({}) {
         console.info(`[stacker] framebuffer scale ${this.visual.resolution} (native ${XRWebGLLayer.getNativeFramebufferScaleFactor(session)})`);
       }
       if (session) void this.roomLight.start(session, this.renderer);
-      this.diagUntil = this.time + 40; this.diagNext = this.time + 1; this.diagTick = 0;
+      this.diagUntil = this.time + 40; this.diagNext = this.time + 1; this.diagTick = 0; newPicSession();
       diag('xr-start', { blend: session?.environmentBlendMode, feats: [...(session?.enabledFeatures ?? [])], layers: !!session?.renderState?.layers?.length, base: !!session?.renderState?.baseLayer });
       const rates = session?.supportedFrameRates;
       const target = [90, 72].find(hz => rates && Array.from(rates).includes(hz));

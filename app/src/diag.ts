@@ -11,7 +11,7 @@ let sent = 0;
 
 export function diag(kind: string, data: Record<string, unknown> = {}): void {
   if (sent > 80 && kind !== 'pic' && kind !== 'pic-info') return;
-  if (sent > 140) return;
+  if (sent > 200) return;
   sent++;
   let body = '';
   try { body = JSON.stringify({ b: BUILD, s: id, t: Math.round(performance.now()), ...data }); } catch { body = '{}'; }
@@ -22,10 +22,13 @@ export function diag(kind: string, data: Record<string, unknown> = {}): void {
   try { void fetch(url, { cache: 'no-store', keepalive: true }).catch(() => {}); } catch { /* offline */ }
 }
 
-let pics = 0;
+let pics = 0, sessionPics = 0;
+/** Each XR session gets its own three pictures (up to 12 per page load). */
+export function newPicSession(): void { sessionPics = 0; }
 /** Sends a small JPEG in pieces short enough for a request address: `pic` lines with p (picture), i of n, and c (the piece). */
 export function diagPic(jpeg: string, info: Record<string, unknown>): void {
-  if (pics >= 4) return;
+  if (sessionPics >= 3 || pics >= 12) return;
+  sessionPics++;
   const p = ++pics, size = 1400, n = Math.ceil(jpeg.length / size);
   if (n > 8) { diag('pic-too-big', { len: jpeg.length }); return; }
   diag('pic-info', { p, n, ...info });

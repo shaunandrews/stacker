@@ -11,22 +11,34 @@
       // Always run the newest version. The Quest Browser may hand back a cached copy of this
       // page (the host lets browsers reuse it for an hour while they check). Ask the server
       // which build is live, past every cache, and reload onto it when this copy is older.
-      // Runs before the app's module loads; a failed check just carries on with this copy.
+      // Runs before the app's module loads, and again whenever the tab comes back while the start
+      // screen is showing (never mid-build or in a session). A failed check carries on with this copy.
       (function () {
         var mine = document.querySelector('meta[name=stacker-build]').content;
         if (mine === 'dev' || mine.indexOf('__') === 0 || !window.fetch) return;
-        fetch('version.json?t=' + Date.now(), { cache: 'no-store' })
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .then(function (v) {
-            if (!v || !v.build || v.build === mine) return;
-            var key = 'stacker.reloadedFor';
-            if (sessionStorage.getItem(key) === v.build) return; // reloaded once already: never loop
-            sessionStorage.setItem(key, v.build);
-            var u = new URL(location.href);
-            u.searchParams.set('v', v.build);
-            location.replace(u.toString());
-          })
-          .catch(function () {});
+        var key = 'stacker.reload.' + mine;
+        function check() {
+          fetch('version.json?t=' + Date.now(), { cache: 'no-store' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (v) {
+              if (!v || !v.build) return;
+              if (v.build === mine) { sessionStorage.removeItem(key); return; } // we're the newest
+              // At most two tries from this copy to that build, so a stubborn cache can't loop.
+              var tries = sessionStorage.getItem(key) || '';
+              var n = tries.indexOf(v.build + '#') === 0 ? +tries.split('#')[1] : 0;
+              if (n >= 2) return;
+              sessionStorage.setItem(key, v.build + '#' + (n + 1));
+              var u = new URL(location.href);
+              u.searchParams.set('v', v.build);
+              location.replace(u.toString());
+            })
+            .catch(function () {});
+        }
+        check();
+        document.addEventListener('visibilitychange', function () {
+          var splash = document.getElementById('splash');
+          if (document.visibilityState === 'visible' && splash && !splash.classList.contains('hidden')) check();
+        });
       })();
     </script>
     <style>
